@@ -30,12 +30,16 @@ Signed-off-by: Gautham Kumar Senthilkumaran <quic_gauthamk@quicinc.com>
  	struct ieee80211_local *local;
 --- a/net/mac80211/tx.c
 +++ b/net/mac80211/tx.c
-@@ -4713,19 +4713,21 @@ static void ieee80211_8023_xmit(struct i
+@@ -4885,21 +4885,21 @@ static void ieee80211_8023_xmit(struct i
  
  	ieee80211_aggr_check(sdata, sta, skb);
  
 -	tid = skb->priority & IEEE80211_QOS_CTL_TAG1D_MASK;
--	tid_tx = rcu_dereference(sta->ampdu_mlme.tid_tx[tid]);
+-
+-	if (sta)
++	if (sta && !ieee80211_hw_check(&local->hw, SUPPORTS_NSS_OFFLOAD)) {
++		tid = skb->priority & IEEE80211_QOS_CTL_TAG1D_MASK;
+ 		tid_tx = rcu_dereference(sta->ampdu_mlme.tid_tx[tid]);
 -	if (tid_tx) {
 -		if (!test_bit(HT_AGG_STATE_OPERATIONAL, &tid_tx->state)) {
 -			/* fall back to non-offload slow path */
@@ -44,15 +48,12 @@ Signed-off-by: Gautham Kumar Senthilkumaran <quic_gauthamk@quicinc.com>
 -						     NULL);
 -			return;
 -		}
-+	if (!ieee80211_hw_check(&local->hw, SUPPORTS_NSS_OFFLOAD)) {
-+		tid = skb->priority & IEEE80211_QOS_CTL_TAG1D_MASK;
-+		tid_tx = rcu_dereference(sta->ampdu_mlme.tid_tx[tid]);
 +		if (tid_tx) {
 +			if (!test_bit(HT_AGG_STATE_OPERATIONAL, &tid_tx->state)) {
 +				/* fall back to non-offload slow path */
 +				__ieee80211_subif_start_xmit(skb, dev, 0,
-+						     	IEEE80211_TX_CTRL_MLO_LINK_UNSPEC,
-+						     	NULL);
++							     IEEE80211_TX_CTRL_MLO_LINK_UNSPEC,
++							     NULL);
 +				return;
 +			}
  
@@ -64,33 +65,39 @@ Signed-off-by: Gautham Kumar Senthilkumaran <quic_gauthamk@quicinc.com>
  	}
  
  	skb = ieee80211_tx_skb_fixup(skb, ieee80211_sdata_netdev_features(sdata));
-@@ -4784,7 +4786,7 @@ netdev_tx_t ieee80211_subif_start_xmit_8
- {
+@@ -4985,7 +4985,7 @@ static void __ieee80211_subif_start_xmit
  	struct ieee80211_sub_if_data *sdata = IEEE80211_DEV_TO_SUB_IF(dev);
  	struct ethhdr *ehdr = (struct ethhdr *)skb->data;
+ 	struct ieee80211_link_data *link;
 -	struct ieee80211_key *key;
 +	struct ieee80211_key *key = NULL;
  	struct sta_info *sta;
  
- #ifdef CPTCFG_MAC80211_NSS_SUPPORT
-@@ -4802,9 +4804,13 @@ netdev_tx_t ieee80211_subif_start_xmit_8
- 		goto out;
- 	}
- 
--	if (unlikely(IS_ERR_OR_NULL(sta) || !sta->uploaded ||
--	    !test_sta_flag(sta, WLAN_STA_AUTHORIZED) ||
--	    sdata->control_port_protocol == ehdr->h_proto))
+ 	rcu_read_lock();
+@@ -5003,7 +5003,11 @@ static void __ieee80211_subif_start_xmit
+ 	 * In AP mode, drop the frame if there are no associated stations;
+ 	 * otherwise use the default link and multicast key for transmission.
+ 	 */
+-	if (unlikely(IS_ERR_OR_NULL(sta) &&
 +	if (ieee80211_hw_check(&sdata->local->hw, SUPPORTS_NSS_OFFLOAD)) {
 +		if (unlikely(IS_ERR_OR_NULL(sta) || !sta->uploaded))
 +			sta = NULL;
 +		goto tx_offload;
-+	} else if (unlikely(IS_ERR_OR_NULL(sta) || !sta->uploaded ||
++	} else if (unlikely(IS_ERR_OR_NULL(sta) &&
+ 		     ieee80211_check_mcast_offload(sdata, skb))) {
+ 		sta = NULL;
+ 		if (ieee80211_vif_get_num_mcast_if(sdata) <= 0) {
+@@ -5014,7 +5018,8 @@ static void __ieee80211_subif_start_xmit
+ 		link = &sdata->deflink;
+ 		key = rcu_dereference(link->default_multicast_key);
+ 	} else if (unlikely(IS_ERR_OR_NULL(sta) || !sta->uploaded ||
+-		   !test_sta_flag(sta, WLAN_STA_AUTHORIZED))) {
 +		   !test_sta_flag(sta, WLAN_STA_AUTHORIZED) ||
-+		   sdata->control_port_protocol == ehdr->h_proto))
++		   sdata->control_port_protocol == ehdr->h_proto)) {
  		goto skip_offload;
- 
- 	key = rcu_dereference(sta->ptk[sta->ptk_idx]);
-@@ -4815,6 +4821,7 @@ netdev_tx_t ieee80211_subif_start_xmit_8
+ 	} else {
+ 		key = rcu_dereference(sta->ptk[sta->ptk_idx]);
+@@ -5026,6 +5031,7 @@ static void __ieee80211_subif_start_xmit
  		goto skip_offload;
  
  	sk_pacing_shift_update(skb->sk, sdata->local->hw.tx_sk_pacing_shift);
@@ -98,7 +105,7 @@ Signed-off-by: Gautham Kumar Senthilkumaran <quic_gauthamk@quicinc.com>
  	ieee80211_8023_xmit(sdata, dev, sta, key, skb);
  	goto out;
  
-@@ -6515,13 +6522,7 @@ int ieee80211_tx_control_port(struct wip
+@@ -6755,13 +6761,7 @@ int ieee80211_tx_control_port(struct wip
  
  start_xmit:
  	local_bh_disable();
