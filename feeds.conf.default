@@ -3,3 +3,5 @@ src-git luci https://git.openwrt.org/project/luci.git^4574ce50db23612dffab7edd4e
 src-git routing https://git.openwrt.org/feed/routing.git^bfe1c696846e6c5bf69df97d155f639879cf9729
 src-git telephony https://git.openwrt.org/feed/telephony.git^c58ec5a6703966dcccb53d0919698c8aba3a9ef5
 src-git video https://github.com/openwrt/video.git^094bf58da6682f895255a35a84349a79dab4bf95
+src-git nss_packages https://github.com/qosmio/nss-packages.git;NSS-12.5-K6.x
+src-git sqm_scripts_nss https://github.com/qosmio/sqm-scripts-nss.git
